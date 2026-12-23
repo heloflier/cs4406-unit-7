@@ -59,6 +59,53 @@ const clock = new THREE.Clock();
 const updates = [];
 
 // ----------------------------------------------------------------------------
+// Metro line: track, platform and shared layout numbers
+// ----------------------------------------------------------------------------
+
+// ---------- Layout numbers used by every step ----------
+const STATION_X = 0; // the train stops here
+const TRACK_END = 36; // the train enters and leaves the scene at +-TRACK_END
+const HALF_LEN = 6.9; // half the length of the train
+const SIGNAL_X = -12; // the signal post stands before the platform
+const PLATFORM_TOP = 0.9; // height of the platform surface
+const EDGE_Z = -1.55; // the platform edge, next to the track
+
+// ---------- Rails and sleepers ----------
+const LINE_LEN = 2 * TRACK_END + 12;
+const steel = new THREE.MeshStandardMaterial({ color: 0x6b7280, metalness: 0.6, roughness: 0.4 });
+for (const z of [-0.72, 0.72]) {
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(LINE_LEN, 0.14, 0.12), steel);
+  rail.position.set(0, 0.2, z);
+  scene.add(rail);
+}
+
+const bed = new THREE.Mesh(
+  new THREE.BoxGeometry(LINE_LEN, 0.08, 3.4),
+  new THREE.MeshStandardMaterial({ color: 0x4b4f55 })
+);
+bed.position.y = 0.04;
+scene.add(bed);
+
+const SLEEPERS = Math.floor(LINE_LEN);
+const sleepers = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.3, 0.1, 2.4),
+  new THREE.MeshStandardMaterial({ color: 0x7a5c3e }),
+  SLEEPERS
+);
+for (let i = 0; i < SLEEPERS; i++) {
+  sleepers.setMatrixAt(i, new THREE.Matrix4().makeTranslation(-LINE_LEN / 2 + i + 0.5, 0.12, 0));
+}
+scene.add(sleepers);
+
+// ---------- Platform ----------
+const platform = new THREE.Mesh(
+  new THREE.BoxGeometry(20, PLATFORM_TOP, 4.2),
+  new THREE.MeshStandardMaterial({ color: 0xc9ccd1 })
+);
+platform.position.set(STATION_X, PLATFORM_TOP / 2, EDGE_Z - 2.1);
+scene.add(platform);
+
+// ----------------------------------------------------------------------------
 // Resize and loop
 // ----------------------------------------------------------------------------
 
