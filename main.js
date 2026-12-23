@@ -106,6 +106,43 @@ platform.position.set(STATION_X, PLATFORM_TOP / 2, EDGE_Z - 2.1);
 scene.add(platform);
 
 // ----------------------------------------------------------------------------
+// 1a. Keyframe animation: a metro train moving along a straight track
+// ----------------------------------------------------------------------------
+
+// ---------- 1a.1 Train root, with one placeholder box (1b replaces it with the real cars) ----------
+const train = new THREE.Group();
+scene.add(train);
+
+const placeholder = new THREE.Mesh(
+  new THREE.BoxGeometry(13.4, 2.1, 2.4),
+  new THREE.MeshStandardMaterial({ color: 0x2f6fb5 })
+);
+placeholder.position.y = 0.9 + 1.05; // the floor is at platform height
+train.add(placeholder);
+
+// ---------- 1a.2 Keyframes: time in seconds, and position along the track ----------
+// Arrive at the station, wait there, leave, then wait off screen until the cycle repeats.
+const KEY_TIMES = [0, 5.5, 8.5, 14, 17];
+const KEY_X = [-TRACK_END, STATION_X, STATION_X, TRACK_END, TRACK_END];
+const CYCLE = KEY_TIMES[KEY_TIMES.length - 1];
+
+const moveTrack = new THREE.VectorKeyframeTrack(
+  ".position",
+  KEY_TIMES,
+  KEY_X.flatMap((x) => [x, 0, 0]),
+  THREE.InterpolateLinear
+);
+const clip = new THREE.AnimationClip("arrive-wait-leave", CYCLE, [moveTrack]);
+
+// ---------- 1a.3 Animation mixer ----------
+const mixer = new THREE.AnimationMixer(train);
+const action = mixer.clipAction(clip);
+action.play();
+
+updates.push((dt) => mixer.update(dt));
+hudLines.push(() => "Keyframe time: " + action.time.toFixed(1) + " s of " + CYCLE + " s");
+
+// ----------------------------------------------------------------------------
 // Resize and loop
 // ----------------------------------------------------------------------------
 
