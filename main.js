@@ -383,12 +383,14 @@ let dwellPhase = () => {
   return t >= KEY_TIMES[1] && t <= KEY_TIMES[2] ? (t - KEY_TIMES[1]) / (KEY_TIMES[2] - KEY_TIMES[1]) : -1;
 };
 let clockSpeed = () => 1; // how many times faster than normal the simulation runs
+let stopsHere = () => true; // false for a train that runs through the station without stopping
 
 // The door program: wait a moment, open, stay open, then close and lock before the train leaves.
 const doorTarget = (p) => (p > 0.1 && p < 0.7 ? 1 : 0);
 
 function signalState() {
   if (signalHold) return "red";
+  if (!stopsHere()) return "green"; // a train that does not stop needs no stop signal
   const gap = Math.abs(train.position.x - STATION_X);
   const approaching = (STATION_X - train.position.x) * trainVel > 0;
   const p = dwellPhase();
@@ -415,6 +417,153 @@ updates.push((dt) => {
 
 hudLines.push(() => "Signal: " + signalState().toUpperCase() + (signalHold ? " (held)" : ""));
 hudLines.push(() => "Doors: " + (doorAmount > 0.9 ? "OPEN" : doorAmount < 0.1 ? "CLOSED" : "MOVING"));
+
+// ----------------------------------------------------------------------------
+// 2a. Linear movement: a fixed step every frame
+// ----------------------------------------------------------------------------
+
+// ---------- 2a.1 Simulation state and motion modes ----------
+// sim is changed by the keys in section 3.
+const sim = { running: true, speed: 1, dir: 1 };
+let mode = "keyframe";
+let timeline = 0; // seconds into the cycle, shared by the keyframe and eased modes
+let linearX = -TRACK_END;
+let frameCount = 0;
+const LINEAR_STEP = 0.1; // units per frame, 6 units per second at 60 frames per second
+
+const simTime = (dt) => (sim.running ? dt * sim.speed * sim.dir : 0);
+const wrapTime = (t) => ((t % CYCLE) + CYCLE) % CYCLE;
+
+const modes = {
+  keyframe: {
+    label: "1a  Keyframes with linear segments",
+    step(dt) {
+      timeline = wrapTime(timeline + simTime(dt));
+      mixer.setTime(timeline);
+    },
+  },
+  linear: {
+    label: "2a  Linear: a fixed step every frame",
+    step() {
+      if (!sim.running) return;
+      linearX += LINEAR_STEP * sim.speed * sim.dir;
+      if (Math.abs(linearX) > TRACK_END) linearX = -Math.sign(linearX) * TRACK_END;
+      train.position.x = linearX;
+    },
+  },
+};
+
+// ---------- 2a.2 Switch mode (keys 1 to 4) ----------
+function setMode(name) {
+  mode = name;
+  timeline = 0;
+  linearX = -TRACK_END;
+  for (const g of ghosts) g.visible = false;
+  modes[mode].step(0);
+}
+addEventListener("keydown", (e) => {
+  const names = ["keyframe", "linear", "eased", "controlled"];
+  const name = names[Number(e.key) - 1];
+  if (name && modes[name]) setMode(name);
+});
+
+// The mixer update from 1a is replaced by the mode of the moment.
+let fps = 60; // frames per second, smoothed
+updates[0] = (dt) => {
+  frameCount++;
+  if (dt > 0) fps += (1 / dt - fps) * 0.1;
+  modes[mode].step(dt);
+};
+hudLines[1] = () => "Mode: " + modes[mode].label;
+hudLines.splice(2, 0, () => "Frame: " + frameCount + "   fps: " + fps.toFixed(0) + (mode === "linear" ? "   Step: " + (LINEAR_STEP * sim.speed).toFixed(2) + " units per frame" : ""));
+
+// The station stop is now read from the timeline of the active mode, and the doors follow the simulation speed.
+dwellPhase = () =>
+  (mode === "keyframe" || mode === "eased") && timeline >= KEY_TIMES[1] && timeline <= KEY_TIMES[2]
+    ? (timeline - KEY_TIMES[1]) / (KEY_TIMES[2] - KEY_TIMES[1])
+    : -1;
+clockSpeed = () => (sim.running ? sim.speed : 1);
+stopsHere = () => mode !== "linear"; // the linear mode runs straight through the station
+
+// ---------- Key legend in the text box (later steps add their keys to these lists) ----------
+const modeKeys = ["1 keyframes", "2 linear"];
+const otherKeys = ["C view", "X axes"];
+hudLines.push(() => "Modes: " + modeKeys.join(" | "));
+hudLines.push(() => "Keys: " + otherKeys.join(" | "));
+
+// ---------- 2a.3 Position trail: a marker every few frames ----------
+const GHOST_EVERY = 6;
+const GHOST_MAX = 40;
+const ghosts = [];
+const ghostGeo = new THREE.BoxGeometry(0.3, 0.12, 0.5);
+const ghostMat = new THREE.MeshStandardMaterial({ color: 0xff8a00 });
+for (let i = 0; i < GHOST_MAX; i++) {
+  const g = new THREE.Mesh(ghostGeo, ghostMat);
+  g.position.set(0, 0.13, 2.1);
+  g.visible = false;
+  scene.add(g);
+  ghosts.push(g);
+}
+let ghostNext = 0;
+updates.push(() => {
+  if (!sim.running || frameCount % GHOST_EVERY) return;
+  const g = ghosts[ghostNext++ % GHOST_MAX];
+  g.position.x = train.position.x;
+  g.visible = true;
+});
+
+// ---------- 2a.4 Velocity graph (last 6 seconds) ----------
+const plot = document.createElement("canvas");
+plot.width = 300;
+plot.height = 110;
+Object.assign(plot.style, {
+  position: "fixed", left: "10px", bottom: "10px", background: "rgba(0,0,0,0.6)",
+  borderRadius: "4px", pointerEvents: "none",
+});
+document.body.appendChild(plot);
+const plotCtx = plot.getContext("2d");
+const velHistory = []; // { t, v }
+const PLOT_SECONDS = 6;
+
+updates.push(() => {
+  velHistory.push({ t: clock.elapsedTime, v: rawVel });
+  while (velHistory.length && clock.elapsedTime - velHistory[0].t > PLOT_SECONDS) velHistory.shift();
+
+  const w = plot.width, h = plot.height;
+  const vMax = Math.max(8, ...velHistory.map((s) => Math.abs(s.v))) * 1.1;
+  plotCtx.clearRect(0, 0, w, h);
+  plotCtx.strokeStyle = "#666";
+  plotCtx.beginPath();
+  plotCtx.moveTo(0, h / 2);
+  plotCtx.lineTo(w, h / 2);
+  plotCtx.stroke();
+  plotCtx.strokeStyle = "#7CFC9A";
+  plotCtx.beginPath();
+  velHistory.forEach((s, i) => {
+    const x = ((s.t - (clock.elapsedTime - PLOT_SECONDS)) / PLOT_SECONDS) * w;
+    const y = h / 2 - (s.v / vMax) * (h / 2 - 14);
+    if (i === 0) plotCtx.moveTo(x, y);
+    else plotCtx.lineTo(x, y);
+  });
+  plotCtx.stroke();
+  plotCtx.fillStyle = "#fff";
+  plotCtx.font = "11px monospace";
+  plotCtx.fillText("velocity (units/s), last " + PLOT_SECONDS + " s, scale +-" + vMax.toFixed(0), 6, 12);
+});
+
+// ---------- 2a.5 Slow-frame test (key B): wastes time every frame to imitate a slow computer ----------
+// The keyframe mode moves by elapsed time, so it keeps its speed. The linear mode moves by frame, so it slows down.
+let slowFrames = false;
+addEventListener("keydown", (e) => {
+  if (e.code === "KeyB") slowFrames = !slowFrames;
+});
+updates.push(() => {
+  if (!slowFrames) return;
+  const t0 = performance.now();
+  while (performance.now() - t0 < 60); // about 60 ms lost per frame
+});
+otherKeys.push("B slow frames");
+hudLines.push(() => (slowFrames ? "Slow-frame test: ON" : null));
 
 // ----------------------------------------------------------------------------
 // Resize and loop
