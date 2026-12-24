@@ -115,7 +115,7 @@ scene.add(train);
 
 // ---------- 1a.2 Keyframes: time in seconds, and position along the track ----------
 // Arrive at the station, wait there, leave, then wait off screen until the cycle repeats.
-const KEY_TIMES = [0, 5.5, 8.5, 14, 17];
+const KEY_TIMES = [0, 5.5, 9.5, 15, 18];
 const KEY_X = [-TRACK_END, STATION_X, STATION_X, TRACK_END, TRACK_END];
 const CYCLE = KEY_TIMES[KEY_TIMES.length - 1];
 
@@ -186,7 +186,7 @@ function makeCar(color) {
       const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.6, 0.04), doorLeafMat);
       leaf.position.set(x, -0.2, side * 1.235);
       body.add(leaf);
-      trainDoors.push({ leaf, closedX: x, openX: x + Math.sign(x) * 0.45 });
+      trainDoors.push({ leaf, side, closedX: x, openX: x + Math.sign(x) * 0.45 });
     }
   }
   car.add(body);
@@ -313,6 +313,110 @@ addEventListener("keydown", (e) => {
 hudLines.push(() => "View: " + VIEWS[viewIndex].name);
 
 // ----------------------------------------------------------------------------
+// 1c. Coordinated platform animation: train doors, screen doors, signal and warning strip
+// ----------------------------------------------------------------------------
+
+// ---------- 1c.1 Platform barrier: a fixed glass wall with sliding screen doors ----------
+const DOOR_Z = EDGE_Z - 0.12; // the sliding doors
+const WALL_Z = DOOR_Z - 0.12; // the fixed wall sits just behind them, so open doors slide in front of it
+const BARRIER_H = 1.9;
+const doorMat = new THREE.MeshStandardMaterial({ color: 0xb5e3f2, transparent: true, opacity: 0.55, depthWrite: false });
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x3f7fa3, transparent: true, opacity: 0.4, depthWrite: false });
+
+// The wall runs along the whole platform, with a gap in front of each train door
+const OPENING = 0.95; // half-width of each opening
+const wallEdges = [-10, ...[-CAR_GAP, 0, CAR_GAP].flatMap((cx) => [cx - OPENING, cx + OPENING]), 10];
+for (let i = 0; i < wallEdges.length; i += 2) {
+  const x0 = wallEdges[i];
+  const x1 = wallEdges[i + 1];
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, BARRIER_H, 0.06), wallMat);
+  wall.position.set((x0 + x1) / 2, PLATFORM_TOP + BARRIER_H / 2, WALL_Z);
+  scene.add(wall);
+}
+
+const rail = new THREE.Mesh(new THREE.BoxGeometry(20, 0.1, 0.3), darkMat); // top rail holds it together
+rail.position.set(STATION_X, PLATFORM_TOP + BARRIER_H + 0.05, (DOOR_Z + WALL_Z) / 2);
+scene.add(rail);
+
+const doors = [];
+for (const cx of [-CAR_GAP, 0, CAR_GAP]) {
+  for (const side of [-1, 1]) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.9, BARRIER_H, 0.06), doorMat);
+    panel.position.set(cx + side * 0.46, PLATFORM_TOP + BARRIER_H / 2, DOOR_Z);
+    doors.push({ panel, closedX: cx + side * 0.46, openX: cx + side * 1.4 });
+  }
+}
+doors.forEach((d) => scene.add(d.panel));
+
+// ---------- 1c.2 Signal post with red, yellow and green lamps ----------
+const LAMP_COLORS = { red: 0xff3030, yellow: 0xffb020, green: 0x30e060 };
+const lamps = {};
+const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 4.6, 0.4), darkMat);
+post.position.set(SIGNAL_X, 2.3, -2.2);
+scene.add(post);
+Object.entries(LAMP_COLORS).forEach(([name, color], i) => {
+  const lamp = new THREE.Mesh(
+    new THREE.SphereGeometry(0.2, 16, 12),
+    new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.1 })
+  );
+  lamp.position.set(SIGNAL_X + 0.25, 4.1 - i * 0.55, -2.2);
+  scene.add(lamp);
+  lamps[name] = lamp;
+});
+
+// ---------- 1c.3 Warning strip along the platform edge ----------
+const strip = new THREE.Mesh(
+  new THREE.BoxGeometry(20, 0.03, 0.25),
+  new THREE.MeshStandardMaterial({ color: 0xf2c200, emissive: 0xf2c200, emissiveIntensity: 0.1 })
+);
+strip.position.set(STATION_X, PLATFORM_TOP + 0.016, EDGE_Z - 0.15);
+scene.add(strip);
+
+// ---------- 1c.4 Doors and signal follow the station stop ----------
+let signalHold = false; // set by the operator in section 3c
+let doorAmount = 0; // 0 = closed, 1 = fully open
+
+// Where the train is in its station stop: 0 = just arrived, 1 = about to leave, -1 = not stopping.
+// Later steps replace these two functions when they add new motion modes.
+let dwellPhase = () => {
+  const t = action.time;
+  return t >= KEY_TIMES[1] && t <= KEY_TIMES[2] ? (t - KEY_TIMES[1]) / (KEY_TIMES[2] - KEY_TIMES[1]) : -1;
+};
+let clockSpeed = () => 1; // how many times faster than normal the simulation runs
+
+// The door program: wait a moment, open, stay open, then close and lock before the train leaves.
+const doorTarget = (p) => (p > 0.1 && p < 0.7 ? 1 : 0);
+
+function signalState() {
+  if (signalHold) return "red";
+  const gap = Math.abs(train.position.x - STATION_X);
+  const approaching = (STATION_X - train.position.x) * trainVel > 0;
+  const p = dwellPhase();
+  if (p >= 0) return p > 0.5 && doorAmount < 0.02 ? "green" : "red"; // green once the doors are locked
+  if (gap < 8 && approaching) return "red"; // the train is entering the station block
+  if (gap < 18 && approaching) return "yellow";
+  return "green";
+}
+
+updates.push((dt) => {
+  // The doors move at a fixed speed toward their target, so they always finish before the train leaves.
+  const step = 1.25 * dt * clockSpeed(); // fully open or closed in 0.8 s
+  doorAmount += THREE.MathUtils.clamp(doorTarget(dwellPhase()) - doorAmount, -step, step);
+  for (const d of doors) d.panel.position.x = THREE.MathUtils.lerp(d.closedX, d.openX, doorAmount);
+  for (const d of trainDoors) {
+    if (d.side < 0) d.leaf.position.x = THREE.MathUtils.lerp(d.closedX, d.openX, doorAmount); // only the platform side opens
+  }
+  const state = signalState();
+  for (const name in lamps) lamps[name].material.emissiveIntensity = name === state ? 2 : 0.1;
+
+  const near = Math.abs(train.position.x - STATION_X) < 18;
+  strip.material.emissiveIntensity = near ? 0.7 + 0.4 * Math.sin(clock.elapsedTime * 3) : 0.1;
+});
+
+hudLines.push(() => "Signal: " + signalState().toUpperCase() + (signalHold ? " (held)" : ""));
+hudLines.push(() => "Doors: " + (doorAmount > 0.9 ? "OPEN" : doorAmount < 0.1 ? "CLOSED" : "MOVING"));
+
+// ----------------------------------------------------------------------------
 // Resize and loop
 // ----------------------------------------------------------------------------
 
@@ -330,4 +434,5 @@ function animate() {
   renderer.render(scene, camera);
   updateHud();
 }
+
 animate();
