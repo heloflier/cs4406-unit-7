@@ -566,6 +566,31 @@ otherKeys.push("B slow frames");
 hudLines.push(() => (slowFrames ? "Slow-frame test: ON" : null));
 
 // ----------------------------------------------------------------------------
+// 2b. Interpolated movement: easing between the same keyframe positions
+// ----------------------------------------------------------------------------
+
+// ---------- 2b.1 Easing function ----------
+// Slow start, fast middle, slow end (ease in-out cubic). u runs from 0 to 1.
+const easeInOutCubic = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+
+// ---------- 2b.2 Position at a time: interpolate between two keyframes ----------
+function easedX(t) {
+  let i = 0;
+  while (i < KEY_TIMES.length - 2 && t >= KEY_TIMES[i + 1]) i++;
+  const u = (t - KEY_TIMES[i]) / (KEY_TIMES[i + 1] - KEY_TIMES[i]);
+  return THREE.MathUtils.lerp(KEY_X[i], KEY_X[i + 1], easeInOutCubic(u));
+}
+
+modeKeys.push("3 eased");
+modes.eased = {
+  label: "2b  Interpolated: eased between keyframes",
+  step(dt) {
+    timeline = wrapTime(timeline + simTime(dt));
+    train.position.x = easedX(timeline);
+  },
+};
+
+// ----------------------------------------------------------------------------
 // Resize and loop
 // ----------------------------------------------------------------------------
 
