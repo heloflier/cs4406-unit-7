@@ -5,6 +5,7 @@
 
 import * as THREE from "https://esm.sh/three@0.160.0";
 import { OrbitControls } from "https://esm.sh/three@0.160.0/examples/jsm/controls/OrbitControls.js";
+import { GLTFLoader } from "https://esm.sh/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 
 // ----------------------------------------------------------------------------
 // Initial setup: scene, camera, renderer, controls, lights, ground, text box
@@ -707,6 +708,108 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyG") signalHold = !signalHold;
 });
 otherKeys.splice(3, 0, "G hold signal");
+
+// ----------------------------------------------------------------------------
+// Bonus. Helipad and air ambulance
+// ----------------------------------------------------------------------------
+
+// ---------- B.1 Helipad ----------
+const PAD_POS = new THREE.Vector3(21, 0, -9); // right of the platform, away from the track
+const PAD_R = 3.6;
+const helipad = new THREE.Group();
+helipad.position.copy(PAD_POS);
+scene.add(helipad);
+
+const padBase = new THREE.Mesh(
+  new THREE.CylinderGeometry(PAD_R, PAD_R, 0.12, 48),
+  new THREE.MeshStandardMaterial({ color: 0x4a4f55 })
+);
+padBase.position.y = 0.06;
+helipad.add(padBase);
+
+const padCanvas = document.createElement("canvas"); // the white H is drawn once and used as a texture
+padCanvas.width = padCanvas.height = 256;
+const pc = padCanvas.getContext("2d");
+pc.fillStyle = "#4a4f55";
+pc.fillRect(0, 0, 256, 256);
+pc.fillStyle = "#ffffff";
+pc.fillRect(78, 60, 22, 136); // left bar of the H
+pc.fillRect(156, 60, 22, 136); // right bar
+pc.fillRect(78, 116, 100, 22); // crossbar
+const padMark = new THREE.Mesh(
+  new THREE.CircleGeometry(PAD_R - 0.5, 48),
+  new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(padCanvas) })
+);
+padMark.rotation.x = -Math.PI / 2;
+padMark.position.y = 0.14;
+helipad.add(padMark);
+
+const padRing = new THREE.Mesh( // the yellow ring; the medevac step makes it pulse
+  new THREE.RingGeometry(PAD_R - 0.45, PAD_R - 0.25, 64),
+  new THREE.MeshStandardMaterial({ color: 0xffcc00, emissive: 0xffcc00, emissiveIntensity: 0.1 })
+);
+padRing.rotation.x = -Math.PI / 2;
+padRing.position.y = 0.16;
+helipad.add(padRing);
+
+// ---------- B.2 Air ambulance model ----------
+// "Air Ambulance" by vinish.dev, CC BY 4.0, colours changed to red and white (see README).
+// For the shared CodePen use: https://cdn.jsdelivr.net/gh/heloflier/cs4406-unit-7@main/models/air-ambulance.gltf
+const HELI_URL = "models/air-ambulance.gltf";
+const HELI_SCALE = 0.55; // the real model is about 11 units long, the train is about 14
+const heli = new THREE.Group(); // the group stays on the pad; the model inside is the part that moves later
+heli.position.copy(PAD_POS);
+heli.position.y = 0.14;
+heli.rotation.y = -0.6; // turned a little so the Overview shows its side
+scene.add(heli);
+const heliParts = { main: null, tail: null }; // the two rotors, spun in the medevac step
+
+new GLTFLoader().load(
+  HELI_URL,
+  (gltf) => {
+    const model = gltf.scene;
+    model.scale.setScalar(HELI_SCALE);
+    const redPaint = { Paint_Lime: 0xd32f2f, Paint_Green: 0x8e1b1b }; // white paint stays white
+    model.traverse((o) => {
+      if (o.isMesh && redPaint[o.material.name] !== undefined) {
+        o.material = o.material.clone();
+        o.material.color.set(redPaint[o.material.name]);
+      }
+    });
+    heliParts.main = model.getObjectByName("Main_Rotor");
+    heliParts.tail = model.getObjectByName("Tail_Rotor");
+    heli.add(model);
+  },
+  undefined,
+  () => {
+    console.warn("Helicopter model not found, using the simple shape instead");
+    heli.add(makeFallbackHeli());
+  }
+);
+
+// ---------- B.3 Fallback shape, used only if the model fails to load ----------
+function makeFallbackHeli() {
+  const g = new THREE.Group();
+  const red = new THREE.MeshStandardMaterial({ color: 0xd32f2f });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x222222 });
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.4, 2.6), white);
+  cabin.position.set(0, 1.3, 0.4);
+  const boom = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 3.2), red);
+  boom.position.set(0, 1.6, -2.2);
+  const skidL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 2.8), dark);
+  skidL.position.set(-0.7, 0.25, 0.4);
+  const skidR = skidL.clone();
+  skidR.position.x = 0.7;
+  const main = new THREE.Mesh(new THREE.BoxGeometry(5, 0.05, 0.25), dark);
+  main.position.set(0, 2.2, 0.4);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.2, 0.15), dark);
+  tail.position.set(0.2, 1.7, -3.7);
+  g.add(cabin, boom, skidL, skidR, main, tail);
+  heliParts.main = main;
+  heliParts.tail = tail;
+  return g;
+}
 
 // ----------------------------------------------------------------------------
 // Resize and loop
