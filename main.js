@@ -652,6 +652,31 @@ modes.controlled = {
 };
 
 // ----------------------------------------------------------------------------
+// 3a / 3b. Keyboard control: start and stop, speed, direction
+// ----------------------------------------------------------------------------
+
+// ---------- 3a.1 Start and stop (Space) ----------
+addEventListener("keydown", (e) => {
+  if (e.code === "Space") {
+    e.preventDefault();
+    sim.running = !sim.running;
+  }
+});
+otherKeys.unshift("Space go/stop");
+hudLines.splice(2, 0, () => "State: " + (sim.running ? "RUNNING" : "STOPPED"));
+
+// ---------- 3b.1 Speed (Up and Down) and direction (R) ----------
+const SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3];
+addEventListener("keydown", (e) => {
+  let i = SPEEDS.indexOf(sim.speed);
+  if (e.code === "ArrowUp") sim.speed = SPEEDS[Math.min(i + 1, SPEEDS.length - 1)];
+  if (e.code === "ArrowDown") sim.speed = SPEEDS[Math.max(i - 1, 0)];
+  if (e.code === "KeyR") sim.dir *= -1;
+});
+otherKeys.splice(1, 0, "Up/Down speed", "R reverse");
+hudLines.splice(3, 0, () => "Speed: x" + sim.speed + "   Direction: " + (sim.dir > 0 ? "forward" : "reverse"));
+
+// ----------------------------------------------------------------------------
 // Resize and loop
 // ----------------------------------------------------------------------------
 
