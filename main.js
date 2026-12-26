@@ -458,6 +458,7 @@ function setMode(name) {
   mode = name;
   timeline = 0;
   linearX = -TRACK_END;
+  Object.assign(ctl, { x: -TRACK_END, v: 0, dwell: 0, served: false });
   for (const g of ghosts) g.visible = false;
   modes[mode].step(0);
 }
@@ -587,6 +588,66 @@ modes.eased = {
   step(dt) {
     timeline = wrapTime(timeline + simTime(dt));
     train.position.x = easedX(timeline);
+  },
+};
+
+// ----------------------------------------------------------------------------
+// 2c. Controlled speed: accelerate, cruise and brake at the station
+// ----------------------------------------------------------------------------
+
+// ---------- 2c.1 Speed limits ----------
+const CRUISE = 8; // units per second
+const ACCEL = 2.0; // units per second, each second
+const BRAKE = 2.4;
+const DWELL = KEY_TIMES[2] - KEY_TIMES[1]; // seconds waiting at the station, same as the keyframes
+const ctl = { x: -TRACK_END, v: 0, dwell: 0, served: false };
+
+// In this mode the station stop is the dwell timer of the controller.
+const timelinePhase = dwellPhase;
+dwellPhase = () => (mode === "controlled" ? (ctl.dwell > 0 ? 1 - ctl.dwell / DWELL : -1) : timelinePhase());
+
+// ---------- 2c.2 Speed controller ----------
+// The train chooses a target speed, then speeds up or slows down toward it at a limited rate.
+modeKeys.push("4 controlled");
+modes.controlled = {
+  label: "2c  Controlled: accelerate, cruise, brake",
+  step(dt) {
+    const dir = sim.dir;
+    if (ctl.dwell > 0 && sim.running) ctl.dwell -= dt;
+
+    // Target speed: cruise, unless waiting or running out of room before a stop point.
+    let target = sim.running && ctl.dwell <= 0 ? dir * CRUISE * sim.speed : 0;
+    const stops = [];
+    if (!ctl.served) stops.push(STATION_X);
+    for (const s of stops) {
+      const dist = (s - ctl.x) * dir; // distance still to go in the travel direction
+      if (dist > -0.3) target = dir * Math.min(Math.abs(target), Math.sqrt(2 * BRAKE * 0.8 * Math.max(dist, 0)));
+    }
+
+    // Move the speed toward the target, limited by the acceleration or braking rate.
+    const speedingUp = Math.abs(target) > Math.abs(ctl.v) && (ctl.v === 0 || Math.sign(target) === Math.sign(ctl.v));
+    const rate = (speedingUp ? ACCEL : BRAKE) * dt;
+    ctl.v += THREE.MathUtils.clamp(target - ctl.v, -rate, rate);
+
+    const prevX = ctl.x;
+    ctl.x += ctl.v * dt;
+
+    // Stop exactly on a stop point if the train would roll past it.
+    for (const s of stops) {
+      if ((s - prevX) * dir >= 0 && (s - ctl.x) * dir <= 0) {
+        ctl.x = s;
+        ctl.v = 0;
+        if (s === STATION_X) {
+          ctl.served = true;
+          ctl.dwell = DWELL;
+        }
+      }
+    }
+    if (Math.abs(ctl.x) > TRACK_END) {
+      ctl.x = -Math.sign(ctl.x) * TRACK_END;
+      ctl.served = false;
+    }
+    train.position.x = ctl.x;
   },
 };
 
