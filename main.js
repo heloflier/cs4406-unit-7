@@ -470,11 +470,32 @@ addEventListener("keydown", (e) => {
 
 // The mixer update from 1a is replaced by the mode of the moment.
 let fps = 60; // frames per second, smoothed
+
+// ---------- 3c.2 Signal hold: modes 1-3 refuse to cross a red signal ----------
+function stepTrain(dt) {
+  const x0 = train.position.x;
+  const saved = { timeline, linearX };
+  modes[mode].step(dt);
+  if (mode === "controlled" || !signalHold) return; // the controlled mode brakes by itself
+  const x1 = train.position.x;
+  const moved = x1 - x0;
+  if (moved === 0 || Math.abs(moved) > 5) return;
+  const front0 = x0 + Math.sign(moved) * HALF_LEN;
+  const front1 = x1 + Math.sign(moved) * HALF_LEN;
+  if ((SIGNAL_X - front0) * (SIGNAL_X - front1) < 0) {
+    timeline = saved.timeline; // undo this frame's move
+    linearX = saved.linearX;
+    if (mode === "keyframe") mixer.setTime(timeline);
+    train.position.x = x0;
+  }
+}
+
 updates[0] = (dt) => {
   frameCount++;
   if (dt > 0) fps += (1 / dt - fps) * 0.1;
-  modes[mode].step(dt);
+  stepTrain(dt);
 };
+
 hudLines[1] = () => "Mode: " + modes[mode].label;
 hudLines.splice(2, 0, () => "Frame: " + frameCount + "   fps: " + fps.toFixed(0) + (mode === "linear" ? "   Step: " + (LINEAR_STEP * sim.speed).toFixed(2) + " units per frame" : ""));
 
@@ -619,6 +640,7 @@ modes.controlled = {
     let target = sim.running && ctl.dwell <= 0 ? dir * CRUISE * sim.speed : 0;
     const stops = [];
     if (!ctl.served) stops.push(STATION_X);
+    if (signalHold) stops.push(SIGNAL_X - dir * HALF_LEN); // the front of the train stops at the signal
     for (const s of stops) {
       const dist = (s - ctl.x) * dir; // distance still to go in the travel direction
       if (dist > -0.3) target = dir * Math.min(Math.abs(target), Math.sqrt(2 * BRAKE * 0.8 * Math.max(dist, 0)));
@@ -675,6 +697,16 @@ addEventListener("keydown", (e) => {
 });
 otherKeys.splice(1, 0, "Up/Down speed", "R reverse");
 hudLines.splice(3, 0, () => "Speed: x" + sim.speed + "   Direction: " + (sim.dir > 0 ? "forward" : "reverse"));
+
+// ----------------------------------------------------------------------------
+// 3c. The scene reacts to the operator: signal hold
+// ----------------------------------------------------------------------------
+
+// ---------- 3c.1 Hold the signal (G) ----------
+addEventListener("keydown", (e) => {
+  if (e.code === "KeyG") signalHold = !signalHold;
+});
+otherKeys.splice(3, 0, "G hold signal");
 
 // ----------------------------------------------------------------------------
 // Resize and loop
