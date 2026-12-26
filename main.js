@@ -812,6 +812,108 @@ function makeFallbackHeli() {
 }
 
 // ----------------------------------------------------------------------------
+// Bonus. Medevac scenario (key H)
+// ----------------------------------------------------------------------------
+
+// ---------- B.4 Phases of the scenario ----------
+// Each phase runs for a fixed time; "scene" waits for the second press of H.
+const SCENE_POS = new THREE.Vector3(2, 6.5, -6); // hover point above the station
+const CRUISE_Y = 7;
+const ROTOR_FULL = 18; // radians per second at full power (more would look like a frozen wheel at 60 fps)
+const PHASES = [
+  { name: "SPOOLING UP", time: 3 },
+  { name: "CLIMBING", time: 3 },
+  { name: "TO THE STATION", time: 5 },
+  { name: "ON SCENE", time: Infinity }, // ends when H is pressed again
+  { name: "DEPARTING", time: 6 }, // the helicopter leaves for its next call
+  { name: "AWAY ON A CALL", time: 4 }, // out of sight
+  { name: "RETURNING", time: 7 },
+  { name: "LANDING", time: 3 },
+  { name: "SPOOLING DOWN", time: 3 },
+];
+const AWAY_POS = new THREE.Vector3(-60, 30, -50); // where it disappears to
+const BACK_POS = new THREE.Vector3(70, 25, -45); // where it comes back from
+const medevac = { phase: -1, t: 0, rotor: 0, holdBefore: false, runBefore: true }; // phase -1 = parked
+const PARKED_YAW = heli.rotation.y;
+const shortest = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a)); // signed angle from a to b, the short way round
+
+// ---------- B.5 Key H: start the scenario, or release the helicopter from the scene ----------
+addEventListener("keydown", (e) => {
+  if (e.code !== "KeyH") return;
+  if (medevac.phase === -1) {
+    medevac.phase = 0;
+    medevac.t = 0;
+    medevac.holdBefore = signalHold; // remember a hold the operator may already have set with G
+    signalHold = true; // the signal goes red and the train brakes
+    medevac.runBefore = sim.running; // and the train stops wherever it is, as with Space
+    sim.running = false;
+  } else if (PHASES[medevac.phase].name === "ON SCENE") {
+    medevac.phase++;
+    medevac.t = 0;
+    signalHold = medevac.holdBefore; // the scene is cleared: the signal and the train are released
+    sim.running = medevac.runBefore;
+  }
+});
+otherKeys.splice(4, 0, "H medevac");
+hudLines.splice(10, 0, () => "Medevac: " + (medevac.phase < 0 ? "STANDBY" : PHASES[medevac.phase].name));
+
+// ---------- B.6 Motion of the helicopter and its rotors ----------
+const outDir = SCENE_POS.clone().sub(PAD_POS).setY(0);
+const OUT_YAW = Math.atan2(outDir.x, outDir.z); // the nose points along +z in the model
+const AWAY_YAW = Math.atan2(AWAY_POS.x - SCENE_POS.x, AWAY_POS.z - SCENE_POS.z);
+const BACK_YAW = Math.atan2(PAD_POS.x - BACK_POS.x, PAD_POS.z - BACK_POS.z);
+const above = (y) => PAD_POS.clone().setY(y);
+
+updates.push((dt) => {
+  const m = medevac;
+  const quiet = ["DEPARTING", "AWAY ON A CALL", "SPOOLING DOWN"];
+  const pulse = m.phase >= 0 && !quiet.includes(PHASES[m.phase].name);
+  padRing.material.emissiveIntensity = pulse ? 0.7 + 0.4 * Math.sin(clock.elapsedTime * 6) : 0.1;
+
+  if (m.phase >= 0) {
+    m.t += dt;
+    const ph = PHASES[m.phase];
+    const u = Math.min(m.t / ph.time, 1);
+    const k = easeInOutCubic(u);
+    const pos = heli.position;
+    const yawTo = (a, b) => (heli.rotation.y = a + shortest(a, b) * k);
+    if (ph.name === "SPOOLING UP") m.rotor = k;
+    if (ph.name === "CLIMBING") pos.y = THREE.MathUtils.lerp(0.14, CRUISE_Y, k);
+    if (ph.name === "TO THE STATION") {
+      pos.lerpVectors(above(CRUISE_Y), SCENE_POS, k);
+      yawTo(PARKED_YAW, OUT_YAW);
+    }
+    if (ph.name === "ON SCENE") pos.y = SCENE_POS.y + Math.sin(clock.elapsedTime * 1.5) * 0.15; // a small hover drift
+    if (ph.name === "DEPARTING") {
+      pos.lerpVectors(SCENE_POS, AWAY_POS, k);
+      yawTo(OUT_YAW, AWAY_YAW);
+    }
+    heli.visible = ph.name !== "AWAY ON A CALL";
+    if (ph.name === "RETURNING") {
+      pos.lerpVectors(BACK_POS, above(CRUISE_Y), k);
+      heli.rotation.y = BACK_YAW;
+    }
+    if (ph.name === "LANDING") {
+      pos.y = THREE.MathUtils.lerp(CRUISE_Y, 0.14, k);
+      yawTo(BACK_YAW, PARKED_YAW);
+    }
+    if (ph.name === "SPOOLING DOWN") m.rotor = 1 - k;
+    if (u >= 1 && ph.time !== Infinity) {
+      m.phase++;
+      m.t = 0;
+      if (m.phase >= PHASES.length) {
+        m.phase = -1;
+        heli.rotation.y = PARKED_YAW;
+      }
+    }
+  }
+
+  const spin = m.rotor * ROTOR_FULL * dt;
+  if (heliParts.main) heliParts.main.rotation.y += spin;
+  if (heliParts.tail) heliParts.tail.rotation.x += spin * 1.6;
+});
+
+// ----------------------------------------------------------------------------
 // Resize and loop
 // ----------------------------------------------------------------------------
 
